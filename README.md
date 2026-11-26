@@ -109,7 +109,7 @@ to show the graded cover.
 
 A native version for the phone itself, shipped through TestFlight.
 
-- **Drop anchor here** is the main way to study, anywhere: your lock radius (25-200 m) around where you stand,
+- **Drop anchor here** is the main way to study, anywhere: your lock radius (25-200 m, set to the meter) around where you stand,
   widened by that GPS reading's accuracy (anchors need a reading within 65 m and 10 s). Leaving uses the same GPS
   rules as zones below.
 - **No-phone zones** are extra (`ios/Anchor/Resources/Zones.json`), Lime-style: each zone is a building outline (flat;
@@ -130,19 +130,28 @@ A native version for the phone itself, shipped through TestFlight.
   "You're in Leavey Library: Study Room 2" with a Start button, or starts by itself with **Auto-start** on.
 - **Beacon mode** (Settings › Developer, TestFlight builds): a spare iPhone broadcasts a study area's beacon for
   demos, only while that screen is open.
-- **On your phone** means the phone is unlocked while Anchor is not on screen, at your spot, past the grace period.
+- **On your phone** means the phone is unlocked while Anchor is not on screen, at your spot, past the grace.
   The study timer freezes and the phone clock runs (it never resets during a session). Escalation, in phone time:
-  0:00 the Lock Screen / Dynamic Island Live Activity turns red and one buzz; from 0:15 a Time Sensitive
-  notification every 15 s (every 5 s after 1:00); from 0:30 nonstop vibration and a voice reading your phone
-  time; from 1:00 a looping siren. Locking the phone or opening Anchor stops all of it. Settings lists every step.
+  0:00 the Lock Screen / Dynamic Island Live Activity turns red and one buzz; from 0:20 a Time Sensitive
+  notification every 20 s (every 5 s after 1:00); from 0:40 nonstop vibration and a voice reading your phone
+  time; from 1:00 a looping siren, with the volume held at exactly half (it goes back to where it was after). Locking
+  the phone or opening Anchor stops all of it. Settings lists every step. Anchor also buzzes the phone itself at every
+  step, so turning notifications off or a Focus that holds them back can't make a pickup quiet.
 - **Away** (outside the zone): the phone is free, nothing counts, and Stop unlocks. Location (Always, Precise) is
   required to start.
-- **Grace period** (start screen, 0-60 s, default 10): unlocking only counts as being on your phone after this long
-  out of Anchor, so checking the timer on the Lock Screen is free. iOS does not tell apps whether you are on the
+- **Grace period** (start screen, 0-60 s, default 10): the total grace for the whole session, used up across unlocks.
+  Each unlock out of Anchor spends from it, and once it is gone an unlock counts as being on your phone at once. It
+  never refills during a session, and a new session starts with the full amount. Checking the timer on the Lock
+  Screen is free while grace lasts. iOS does not tell apps whether you are on the
   unlocked Lock Screen or the home screen, so time is the only signal. The screen turning off ends a pickup at once.
 - **Library mode** (start screen): vibration only, no voice, alarm or notification sound. Outside library mode the
-  volume can't go below 3 of 16 notches during a session. Anchor vibrates the phone on every buzz, and every second
-  from 2:00.
+  volume can't go below 3 of 16 notches during a session (exactly half while the siren plays). Anchor vibrates the phone on every buzz, and nonstop
+  from 0:40.
+- **Clock changes:** the session timer counts the phone's own running time, so setting the date and time ahead
+  can't finish a session and setting it back can't stretch one, even while Anchor is closed or after a restart. The
+  summary shows how many changes it ignored (`Core/ClockGuard.swift`).
+- **Shaking the phone:** steps only count toward walking out while iOS's activity detection says walking or running
+  (`WalkingCheck` in `Core/AnchorExit.swift`).
 - **Staying awake:** during a session a silent audio track keeps Anchor running in the background, so it sees every
   unlock even when the phone sits still. TestFlight and debug builds show a dev Pause button on the session screen.
 - **Black and white** (Settings) needs two one-step shortcuts the student makes once (*Anchor Gray* and *Anchor Color*,
@@ -152,7 +161,7 @@ A native version for the phone itself, shipped through TestFlight.
 - Needs a phone passcode (iOS only reports locks when there is one), Location, and ideally Notifications.
 
 Build: `cd ios && xcodegen generate`, then `xcodebuild test -scheme Anchor -destination 'platform=iOS Simulator,name=iPhone 17'`.
-Ship: `ios/scripts/testflight.sh upload`. The rules live in `ios/Anchor/Core` and are unit tested in `ios/AnchorTests`.
+Ship: `ios/scripts/testflight.sh upload`. The Screen Time version's plan is in `docs/screen-time-plan.md`. The rules live in `ios/Anchor/Core` and are unit tested in `ios/AnchorTests`.
 
 ## Tests
 

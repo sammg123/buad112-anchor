@@ -35,7 +35,8 @@ enum PermissionGate {
 
 /// When being outside Anchor becomes "on your phone": not the moment you unlock (you may only be checking the
 /// timer on the Lock Screen, which iOS does not tell apps apart from the home screen), but once you have stayed
-/// unlocked and out of Anchor for the grace period the student picked.
+/// unlocked and out of Anchor for longer than the grace left. The grace the student picked is one budget for the
+/// whole session, spent across unlocks and never refilled.
 enum PickupRule {
     static let defaultGraceSeconds = 10.0
     static let maxGraceSeconds = 60.0
@@ -44,6 +45,16 @@ enum PickupRule {
     static func isOnPhone(outsideAnchorSince since: Date?, now: Date, grace: Double) -> Bool {
         guard let since else { return false }
         return now.timeIntervalSince(since) >= max(0, grace)
+    }
+
+    /// What is left of the session's grace budget.
+    static func graceLeft(budget: Double, used: Double) -> Double {
+        max(0, budget - max(0, used))
+    }
+
+    /// How much of the budget an unlock stretch of `elapsed` seconds spends: the time it lasted, at most what is left.
+    static func graceSpent(elapsed: Double, left: Double) -> Double {
+        min(max(0, elapsed), max(0, left))
     }
 
     static func steppedGrace(_ seconds: Double, by delta: Double) -> Double {

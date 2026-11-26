@@ -294,7 +294,11 @@ private struct ZoneCard: View {
         if let other = model.lockedByOtherArea { return "\(other.name) is one of your areas. Leave it to unlock Stop." }
         if session.isDroppedAnchor {
             guard let readout = model.anchorReadout else { return "Waiting for GPS…" }
-            if readout.meters >= readout.unlocksAt { return "You look out. Checking for a few seconds…" }
+            if readout.meters >= readout.unlocksAt {
+                return model.anchorNeedsWalk
+                    ? "GPS has you outside. Walk away from your spot to unlock Stop."
+                    : "You look out. Checking for 5 seconds…"
+            }
             let fuzz = model.you.map { " (±\(Int($0.radius.rounded())) m)" } ?? ""
             return "You're \(Int(readout.meters.rounded())) m from your anchor\(fuzz). Stop unlocks at \(Int(readout.unlocksAt.rounded())) m."
         }

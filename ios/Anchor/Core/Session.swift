@@ -8,7 +8,7 @@ struct SessionConfig: Codable, Equatable, Sendable {
     /// Library mode: vibration only, no voice, alarm or sound, and no volume floor. Optional so settings saved
     /// before it existed still load.
     let library: Bool?
-    /// Seconds out of Anchor after unlocking before it counts as being on your phone.
+    /// The whole session's grace in seconds: unlocked time out of Anchor that is free, used up across all unlocks.
     let grace: Double?
     /// The no-phone zone and study area the session started in (nil in sessions saved before zones).
     let zoneID: String?
@@ -55,11 +55,15 @@ struct Session: Codable, Equatable, Sendable {
     let finishedAt: Date?
     /// Faked location readings seen during the session (nil in sessions saved before it was counted).
     let spoofed: Int?
+    /// Times the phone's date and time were changed during the session (nil in sessions saved before it was counted).
+    let clockChanges: Int?
+    /// Seconds of the session's one grace budget already spent (nil in sessions saved before it was cumulative).
+    let graceUsed: Double?
 
     static func start(config: SessionConfig, zone: Zone, anchorAccuracy: Double = 0, at now: Date) -> Session {
         Session(config: config, zone: zone, anchor: zone.center, anchorAccuracy: anchorAccuracy, startedAt: now, lastTick: now,
                 studiedSeconds: 0, phoneSeconds: 0, stintSeconds: 0, longestStintSeconds: 0, awaySeconds: 0,
-                onPhone: false, away: false, pickups: 0, finishedAt: nil, spoofed: 0)
+                onPhone: false, away: false, pickups: 0, finishedAt: nil, spoofed: 0, clockChanges: 0, graceUsed: 0)
     }
 
     /// Where Stop is locked: the zone, or for a session saved before zones, a circle around its anchor.
@@ -83,11 +87,38 @@ struct Session: Codable, Equatable, Sendable {
         Session(config: config, zone: zone, anchor: zone.center, anchorAccuracy: accuracy, startedAt: startedAt,
                 lastTick: lastTick, studiedSeconds: studiedSeconds, phoneSeconds: phoneSeconds, stintSeconds: stintSeconds,
                 longestStintSeconds: longestStintSeconds, awaySeconds: awaySeconds, onPhone: onPhone, away: away,
-                pickups: pickups, finishedAt: finishedAt, spoofed: spoofed)
+                pickups: pickups, finishedAt: finishedAt, spoofed: spoofed, clockChanges: clockChanges, graceUsed: graceUsed)
     }
 
     /// One more faked reading seen.
     func countingSpoof() -> Session { copy(spoofed: spoofedReadings + 1) }
+
+    /// Grace seconds spent so far across all unlocks of this session.
+    var graceSpent: Double { graceUsed ?? 0 }
+
+    /// What is left of the session's one grace budget. It never refills.
+    var graceLeft: Double { PickupRule.graceLeft(budget: config.graceSeconds, used: graceSpent) }
+
+    /// An unlock stretch of `seconds` out of Anchor ended: spend that much of the budget (never more than is left).
+    func spendingGrace(_ seconds: Double) -> Session {
+        // Away from the zone the phone is free, so unlocking there costs no grace.
+        let spend = PickupRule.graceSpent(elapsed: seconds, left: graceLeft)
+        guard spend > 0, !away else { return self }
+        return copy(graceUsed: graceSpent + spend)
+    }
+
+    var clockChangeCount: Int { clockChanges ?? 0 }
+
+    /// The phone's clock was moved by `skew` seconds (see `ClockGuard`). The session's own times move with it, so the
+    /// next tick counts only the time that really passed. A finished session never changes.
+    func shiftingClock(by skew: Double) -> Session {
+        guard skew != 0, !isComplete else { return self }
+        return Session(config: config, zone: zone, anchor: anchor, anchorAccuracy: anchorAccuracy,
+                       startedAt: startedAt.addingTimeInterval(skew), lastTick: lastTick.addingTimeInterval(skew),
+                       studiedSeconds: studiedSeconds, phoneSeconds: phoneSeconds, stintSeconds: stintSeconds,
+                       longestStintSeconds: longestStintSeconds, awaySeconds: awaySeconds, onPhone: onPhone, away: away,
+                       pickups: pickups, finishedAt: finishedAt, spoofed: spoofed, clockChanges: clockChangeCount + 1, graceUsed: graceUsed)
+    }
 
     private static let legacyRadiusMeters = 25.0
 
@@ -171,7 +202,8 @@ struct Session: Codable, Equatable, Sendable {
         away: Bool? = nil,
         pickups: Int? = nil,
         finishedAt: Date?? = nil,
-        spoofed: Int? = nil
+        spoofed: Int? = nil,
+        graceUsed: Double? = nil
     ) -> Session {
         Session(
             config: config, zone: zone, anchor: anchor, anchorAccuracy: anchorAccuracy, startedAt: startedAt,
@@ -185,7 +217,9 @@ struct Session: Codable, Equatable, Sendable {
             away: away ?? self.away,
             pickups: pickups ?? self.pickups,
             finishedAt: finishedAt ?? self.finishedAt,
-            spoofed: spoofed ?? self.spoofed
+            spoofed: spoofed ?? self.spoofed,
+            clockChanges: clockChanges,
+            graceUsed: graceUsed ?? self.graceUsed
         )
     }
 }

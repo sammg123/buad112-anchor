@@ -32,8 +32,8 @@ struct SettingsView: View {
     private var annoyanceSection: some View {
         Section {
             TimelineRow(time: "0:00", tint: AnchorPalette.grace, symbol: "hourglass",
-                        title: "Grace period, \(Int(model.graceSeconds)) s",
-                        detail: "Every unlock is free this long, however much phone time you've used. After it, the alarms pick up where your phone time left off.")
+                        title: "Grace, \(Int(model.graceSeconds)) s in total",
+                        detail: "This is the total grace for the whole session, used up across your unlocks. It never refills. Once it is gone, an unlock counts as phone time at once and the alarms pick up where your phone time left off.")
             ForEach(Escalation.annoyances(graceSeconds: model.graceSeconds, library: model.library)) { item in
                 TimelineRow(time: "+" + Format.clock(item.startsAt), tint: tint(for: item.startsAt), symbol: item.symbol,
                             title: item.title, detail: item.detail)
@@ -41,7 +41,7 @@ struct SettingsView: View {
         } header: {
             Text("When you pick up your phone")
         } footer: {
-            Text("Times are phone time after the grace period. The phone clock never resets during a session, so the next pickup starts where the last one stopped. Lock the phone or open Anchor and all of it stops at once.")
+            Text("Times are phone time after the grace is used up. The phone clock never resets during a session, so the next pickup starts where the last one stopped. Lock the phone or open Anchor and all of it stops at once.")
         }
     }
 
@@ -73,7 +73,7 @@ struct SettingsView: View {
         } header: {
             Text("Options")
         } footer: {
-            Text("Grace period and minutes are on the start screen.")
+            Text("Grace and minutes are on the start screen.")
         }
         .tint(Palette.blue)
     }

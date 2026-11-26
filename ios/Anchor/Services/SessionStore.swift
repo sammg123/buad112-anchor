@@ -12,6 +12,7 @@ struct SessionStore {
     private static let autoStartKey = "anchor.autostart.v1"
     private static let userZonesKey = "anchor.userzones.v1"
     private static let seededKey = "anchor.seededareas.v1"
+    private static let clockMarkKey = "anchor.clockmark.v1"
 
     private let defaults: UserDefaults
 
@@ -58,6 +59,11 @@ struct SessionStore {
     func saveRunning(_ session: Session?) { save(session, key: Self.runningKey) }
     func saveFinished(_ session: Session?) { save(session, key: Self.finishedKey) }
     func saveConfig(_ config: SessionConfig) { save(config, key: Self.configKey) }
+
+    /// The wall clock and the phone's running time at the last save, to spot a date-and-time change made while
+    /// Anchor wasn't running (see `ClockGuard`).
+    func loadClockMark() -> ClockMark? { load(ClockMark.self, key: Self.clockMarkKey) }
+    func saveClockMark(_ mark: ClockMark?) { save(mark, key: Self.clockMarkKey) }
 
     private func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
         guard let data = defaults.data(forKey: key) else { return nil }

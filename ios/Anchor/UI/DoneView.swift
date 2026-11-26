@@ -30,6 +30,10 @@ struct DoneView: View {
                         Divider()
                         row("Faked locations caught", "\(session.spoofedReadings)", red: true)
                     }
+                    if session.clockChangeCount > 0 {
+                        Divider()
+                        row("Clock changes ignored", "\(session.clockChangeCount)", red: true)
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 6)

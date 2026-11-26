@@ -188,9 +188,9 @@ struct SessionTests {
 
 @Suite("Ladder")
 struct LadderTests {
-    @Test("buzzes every 15 s for the first minute, then every 5 s")
+    @Test("buzzes every 20 s for the first minute, then every 5 s")
     func schedule() {
-        #expect(Ladder.times(after: 0, limit: 7) == [15, 30, 45, 60, 65, 70, 75])
+        #expect(Ladder.times(after: 0, limit: 7) == [20, 40, 60, 65, 70, 75, 80])
         #expect(Ladder.times(after: 47, limit: 3) == [60, 65, 70])
         #expect(Ladder.times(after: 60, limit: 2) == [65, 70])
     }
@@ -198,10 +198,10 @@ struct LadderTests {
     @Test("buzz count is how many buzz times the phone clock has passed")
     func count() {
         #expect(Ladder.buzzCount(phoneSeconds: 0) == 0)
-        #expect(Ladder.buzzCount(phoneSeconds: 14.9) == 0)
-        #expect(Ladder.buzzCount(phoneSeconds: 15) == 1)
-        #expect(Ladder.buzzCount(phoneSeconds: 60) == 4)
-        #expect(Ladder.buzzCount(phoneSeconds: 79) == 7)
+        #expect(Ladder.buzzCount(phoneSeconds: 19.9) == 0)
+        #expect(Ladder.buzzCount(phoneSeconds: 20) == 1)
+        #expect(Ladder.buzzCount(phoneSeconds: 60) == 3)
+        #expect(Ladder.buzzCount(phoneSeconds: 79) == 6)
     }
 
     @Test("mid-pickup the buzz delays are the time to each buzz on the phone clock")
@@ -213,7 +213,7 @@ struct LadderTests {
     @Test("after the grace period the ladder picks up where the phone clock left off")
     func resumesWhereLeftOff() {
         #expect(Ladder.buzzes(phoneSeconds: 62, stintSeconds: 0, limit: 3).map(\.delay) == [3, 8, 13])
-        #expect(Ladder.buzzes(phoneSeconds: 0, stintSeconds: 0, limit: 1).first?.delay == 15)
+        #expect(Ladder.buzzes(phoneSeconds: 0, stintSeconds: 0, limit: 1).first?.delay == 20)
     }
 
     @Test("buzz text names the phone time")
@@ -233,11 +233,13 @@ struct LadderTests {
 
 @Suite("Escalation")
 struct EscalationTests {
-    @Test("the voice speaks each time the phone clock crosses a 30 s mark")
+    @Test("the voice speaks each time the phone clock crosses a 20 s mark from 0:40")
     func voiceMarks() {
-        #expect(Escalation.voiceMark(from: 29, to: 31) == 30)
-        #expect(Escalation.voiceMark(from: 31, to: 59) == nil)
-        #expect(Escalation.voiceMark(from: 0, to: 20) == nil)
+        #expect(Escalation.voiceMark(from: 39, to: 41) == 40)
+        #expect(Escalation.voiceMark(from: 41, to: 59) == nil)
+        #expect(Escalation.voiceMark(from: 0, to: 30) == nil)
+        #expect(Escalation.voiceMark(from: 19, to: 21) == nil)
+        #expect(Escalation.voiceEverySeconds == 20)
     }
 
     @Test("the voice goes quiet once the siren takes over at 1:00")
@@ -291,11 +293,11 @@ struct FormatTests {
 
 @Suite("Vibration and volume")
 struct VibrationVolumeTests {
-    @Test("nonstop vibration starts at 0:30 of phone time and keeps going")
+    @Test("nonstop vibration starts at 0:40 of phone time and keeps going")
     func continuousVibration() {
-        #expect(Escalation.vibrateAfterSeconds == 30)
-        #expect(!Escalation.isContinuousVibration(phoneSeconds: 29.9))
-        #expect(Escalation.isContinuousVibration(phoneSeconds: 30))
+        #expect(Escalation.vibrateAfterSeconds == 40)
+        #expect(!Escalation.isContinuousVibration(phoneSeconds: 39.9))
+        #expect(Escalation.isContinuousVibration(phoneSeconds: 40))
         #expect(Escalation.isContinuousVibration(phoneSeconds: 600))
     }
 
@@ -362,6 +364,65 @@ struct GlanceGraceTests {
         let old = #"{"studyMinutes":45,"radiusMeters":25,"grayscale":false}"#.data(using: .utf8)!
         #expect(try JSONDecoder().decode(SessionConfig.self, from: old).graceSeconds == 10)
         #expect(SessionConfig(studyMinutes: 45, grace: 30).graceSeconds == 30)
+    }
+}
+
+@Suite("Cumulative grace")
+struct CumulativeGraceTests {
+    private func graced(_ seconds: Double) -> Session {
+        Session.start(config: SessionConfig(studyMinutes: 25, grace: seconds), zone: Zone.circle(center: usc, radius: 25), at: t0)
+    }
+
+    @Test("the budget is spent across two unlocks")
+    func acrossUnlocks() {
+        let first = graced(10).spendingGrace(4)
+        #expect(first.graceLeft == 6)
+        let second = first.spendingGrace(3)
+        #expect(second.graceLeft == 3)
+        let since = Date(timeIntervalSince1970: 1_000)
+        #expect(!PickupRule.isOnPhone(outsideAnchorSince: since, now: since.addingTimeInterval(2.9), grace: second.graceLeft))
+        #expect(PickupRule.isOnPhone(outsideAnchorSince: since, now: since.addingTimeInterval(3), grace: second.graceLeft))
+    }
+
+    @Test("an unlock counts at once when the budget is used up")
+    func usedUp() {
+        let spent = graced(10).spendingGrace(10)
+        #expect(spent.graceLeft == 0)
+        let since = Date(timeIntervalSince1970: 1_000)
+        #expect(PickupRule.isOnPhone(outsideAnchorSince: since, now: since, grace: spent.graceLeft))
+    }
+
+    @Test("spending is capped at the budget and never refills")
+    func capped() {
+        let over = graced(10).spendingGrace(25)
+        #expect(over.graceSpent == 10)
+        #expect(over.spendingGrace(5).graceSpent == 10)
+        #expect(over.advanced(to: t0.addingTimeInterval(600)).graceLeft == 0)
+        #expect(graced(10).spendingGrace(-5).graceSpent == 0)
+        #expect(PickupRule.graceSpent(elapsed: 8, left: 3) == 3)
+        #expect(graced(0).graceLeft == 0)
+        #expect(graced(10).graceLeft == 10)
+    }
+
+    @Test("a session saved before it was cumulative decodes with none used")
+    func oldSave() throws {
+        let json = #"""
+        {"config":{"studyMinutes":45,"radiusMeters":25,"grace":20},
+         "anchor":{"lat":34.0224,"lng":-118.2851},"anchorAccuracy":0,"startedAt":800000000,"lastTick":800000060,
+         "studiedSeconds":60,"phoneSeconds":0,"stintSeconds":0,"longestStintSeconds":0,"awaySeconds":0,
+         "onPhone":false,"away":false,"pickups":0}
+        """#
+        let session = try JSONDecoder().decode(Session.self, from: Data(json.utf8))
+        #expect(session.graceSpent == 0)
+        #expect(session.graceLeft == 20)
+        let back = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session.spendingGrace(5)))
+        #expect(back.graceLeft == 15)
+    }
+
+    @Test("unlocking while away from the zone costs no grace")
+    func awayIsFree() {
+        let away = fresh().settingAway(true, at: t0.addingTimeInterval(1))
+        #expect(away.spendingGrace(8).graceLeft == away.graceLeft)
     }
 }
 
@@ -760,13 +821,25 @@ struct ZoneBeaconReviewTests {
 
 @Suite("Dropped anchor")
 struct DroppedAnchorTests {
-    @Test("the lock radius is 25 to 200 m in 5 m steps, 25 by default")
+    @Test("the lock radius is 25 to 200 m in whole meters, 25 by default")
     func radius() {
         #expect(AnchorRules.defaultRadiusMeters == 25)
+        #expect(AnchorRules.radiusStepMeters == 1)
         #expect(AnchorRules.clampedRadius(10) == 25)
-        #expect(AnchorRules.clampedRadius(37) == 35)
-        #expect(AnchorRules.clampedRadius(38) == 40)
+        #expect(AnchorRules.clampedRadius(37) == 37)
+        #expect(AnchorRules.clampedRadius(38) == 38)
+        #expect(AnchorRules.clampedRadius(37.4) == 37)
+        #expect(AnchorRules.clampedRadius(37.6) == 38)
         #expect(AnchorRules.clampedRadius(900) == 200)
+    }
+
+    @Test("the error edge is the radius plus GPS error, in whole meters")
+    func errorEdge() {
+        #expect(AnchorRules.errorEdgeMeters(radius: 25, margin: 8) == 33)
+        #expect(AnchorRules.errorEdgeMeters(radius: 25, margin: 8.2) == 34)
+        #expect(AnchorRules.errorEdgeMeters(radius: 37.4, margin: 11.9) == 49)
+        #expect(AnchorRules.errorEdgeMeters(radius: 10, margin: 0) == 25)
+        #expect(AnchorRules.wholeMargin(-3) == 0)
     }
 
     @Test("an anchor needs a reading within 65 m and 10 s")
@@ -1142,14 +1215,18 @@ struct TwoKeyExitTests {
         #expect(AnchorExit.fit(center: offset(campus, 26, 0), fuzz: 6, in: spot) == .fullyOutside)
     }
 
-    @Test("free only with both keys; GPS alone is drift, walking alone is shaking")
+    @Test("free only with both keys held 5 s; GPS alone is drift, walking alone is shaking")
     func bothKeys() {
-        #expect(AnchorExit.lock(building: .outside, walkedOut: true) == .free)
-        #expect(AnchorExit.lock(building: .outside, walkedOut: false) == .locked(areaID: nil))
-        #expect(AnchorExit.lock(building: .inside, walkedOut: true) == .locked(areaID: nil))
+        #expect(AnchorExit.exitConfirmSeconds == 5)
+        #expect(AnchorExit.lock(building: .outside, walkedOut: true, confirmedFor: 5) == .free)
+        #expect(AnchorExit.lock(building: .outside, walkedOut: true, confirmedFor: 4.9) == .locked(areaID: nil))
+        #expect(AnchorExit.lock(building: .outside, walkedOut: true) == .locked(areaID: nil))
         #expect(AnchorExit.lock(building: .unknown, walkedOut: true) == .undecided)
+        // No walking: locked however long GPS has you out.
+        #expect(AnchorExit.lock(building: .outside, walkedOut: false, confirmedFor: 600) == .locked(areaID: nil))
         // No motion data (permission off): GPS alone decides, with the stricter whole-circle rule upstream.
-        #expect(AnchorExit.lock(building: .outside, walkedOut: nil) == .free)
+        #expect(AnchorExit.lock(building: .outside, walkedOut: nil, confirmedFor: 5) == .free)
+        #expect(AnchorExit.lock(building: .outside, walkedOut: nil, confirmedFor: 4) == .locked(areaID: nil))
     }
 }
 
@@ -1157,11 +1234,11 @@ struct TwoKeyExitTests {
 
 @Suite("Two-key review fixes")
 struct TwoKeyReviewTests {
-    @Test("well past the line on GPS for 90 s frees you even with no steps (a dead step counter can't trap you)")
-    func escape() {
-        #expect(AnchorExit.lock(building: .outside, walkedOut: false, strictlyOutsideFor: 89) == .locked(areaID: nil))
-        #expect(AnchorExit.lock(building: .outside, walkedOut: false, strictlyOutsideFor: 90) == .free)
-        #expect(AnchorExit.lock(building: .outside, walkedOut: false, strictlyOutsideFor: nil) == .locked(areaID: nil))
+    @Test("the 5 s buffer doesn't wait for the 10 s building check")
+    func confirmSkipsBuildingCheck() {
+        #expect(AnchorExit.lock(building: .inside, walkedOut: true, confirmedFor: 5) == .free)
+        #expect(AnchorExit.lock(building: .unknown, walkedOut: nil, confirmedFor: 5) == .free)
+        #expect(BuildingPresence.exitSeconds == 10)
     }
 
     @MainActor
@@ -1180,6 +1257,65 @@ struct TwoKeyReviewTests {
             tracker.received(LocationReading(point: campus, accuracy: 5, time: time, isSpoofed: false), at: time)
         }
         #expect(!tracker.hasWalkedOut(of: spot, at: t0.addingTimeInterval(403)))
+    }
+
+    @MainActor
+    @Test("you're let go 5 s after GPS and walking both say out, on fresh readings only")
+    func exitBufferTiming() {
+        func sitThenTracker(walkKey: Bool) -> (ZoneTracker, Zone) {
+            let tracker = ZoneTracker(zones: [])
+            tracker.usesWalkKey = walkKey
+            let spot = Zone.droppedAnchor(center: campus, radius: 25)
+            tracker.setExtraZone(spot)
+            for s in 0..<20 {
+                let time = t0.addingTimeInterval(Double(s))
+                tracker.received(LocationReading(point: campus, accuracy: 5, time: time, isSpoofed: false), at: time)
+            }
+            return (tracker, spot)
+        }
+        func out(_ tracker: ZoneTracker, at s: Double) {
+            let time = t0.addingTimeInterval(s)
+            tracker.received(LocationReading(point: offset(campus, 80, 0), accuracy: 5, time: time, isSpoofed: false), at: time)
+        }
+        func walk(_ tracker: ZoneTracker, at s: Double) {
+            tracker.walked(WalkSegment(time: t0.addingTimeInterval(s), meters: 30, heading: .pi / 2))
+        }
+
+        // GPS out but no steps: never let go.
+        var (tracker, spot) = sitThenTracker(walkKey: true)
+        for s in 20...60 { out(tracker, at: Double(s)) }
+        #expect(tracker.lock(for: spot, at: t0.addingTimeInterval(60)) != .free)
+
+        // GPS out for a while, then you walk: the 5 s starts when both agree.
+        (tracker, spot) = sitThenTracker(walkKey: true)
+        for s in 20...29 { out(tracker, at: Double(s)) }
+        walk(tracker, at: 29.5)
+        for s in 30...34 { out(tracker, at: Double(s)) }
+        #expect(tracker.lock(for: spot, at: t0.addingTimeInterval(34)) != .free)
+        out(tracker, at: 35)
+        #expect(tracker.lock(for: spot, at: t0.addingTimeInterval(35)) == .free)
+        // No readings for more than 30 s: that no longer counts.
+        #expect(tracker.lock(for: spot, at: t0.addingTimeInterval(66)) != .free)
+
+        // Without motion data, GPS alone (past the full margin) for 5 s.
+        (tracker, spot) = sitThenTracker(walkKey: false)
+        for s in 20...24 { out(tracker, at: Double(s)) }
+        #expect(tracker.lock(for: spot, at: t0.addingTimeInterval(24)) != .free)
+        out(tracker, at: 25)
+        #expect(tracker.lock(for: spot, at: t0.addingTimeInterval(25)) == .free)
+
+        // Two readings 10 minutes apart don't add up to 5 s.
+        (tracker, spot) = sitThenTracker(walkKey: false)
+        out(tracker, at: 20)
+        out(tracker, at: 620)
+        #expect(tracker.lock(for: spot, at: t0.addingTimeInterval(620)) != .free)
+
+        // A new anchor starts the count over.
+        (tracker, spot) = sitThenTracker(walkKey: false)
+        for s in 20...23 { out(tracker, at: Double(s)) }
+        let next = Zone.droppedAnchor(center: offset(campus, 80, 0), radius: 25)
+        tracker.setExtraZone(next)
+        #expect(tracker.lock(for: next, at: t0.addingTimeInterval(23)) != .free)
     }
 
     @Test("the anchor doesn't settle while you're walking")
@@ -1339,5 +1475,120 @@ struct DrawTapTests {
         let points = [a, b, c].reduce([GeoPoint]()) { DrawnArea.inserting($1, into: $0) }
         #expect(DrawnArea.inserting(offset(campus, 40.4, 30.3), into: points) == points)
         #expect(DrawnArea.inserting(offset(campus, 0, 30), into: points).count == 4)
+    }
+}
+
+// MARK: - Clock changes, siren volume, walking check (Jack, 11-26)
+
+@Suite("Clock changes")
+struct ClockGuardTests {
+    @Test("a clock that agrees with the running time is no change")
+    func steady() {
+        let a = ClockMark(wall: t0, uptime: 1_000)
+        let b = ClockMark(wall: t0.addingTimeInterval(60.5), uptime: 1_060)
+        #expect(ClockGuard.skew(from: a, to: b) == 0)
+    }
+
+    @Test("setting the clock an hour ahead is a +3600 s skew")
+    func ahead() {
+        let a = ClockMark(wall: t0, uptime: 1_000)
+        let b = ClockMark(wall: t0.addingTimeInterval(3_610), uptime: 1_010)
+        #expect(ClockGuard.skew(from: a, to: b) == 3_600)
+    }
+
+    @Test("setting the clock back is a negative skew")
+    func back() {
+        let a = ClockMark(wall: t0, uptime: 1_000)
+        let b = ClockMark(wall: t0.addingTimeInterval(-590), uptime: 1_010)
+        #expect(ClockGuard.skew(from: a, to: b) == -600)
+    }
+
+    @Test("after a restart, at most the time since the restart plus the restart itself counts")
+    func restart() {
+        let a = ClockMark(wall: t0, uptime: 50_000)
+        let honest = ClockMark(wall: t0.addingTimeInterval(200), uptime: 100)
+        #expect(ClockGuard.skew(from: a, to: honest) == 0)
+        let jumped = ClockMark(wall: t0.addingTimeInterval(3_600), uptime: 100)
+        #expect(ClockGuard.skew(from: a, to: jumped) == 3_600 - 100 - ClockGuard.restartAllowanceSeconds)
+    }
+
+    @Test("a session shifted by the skew counts only real time, and the change is counted")
+    func sessionIgnoresJump() {
+        let s = fresh(minutes: 25).advanced(to: t0.addingTimeInterval(60))
+        let shifted = s.shiftingClock(by: 3_600).advanced(to: t0.addingTimeInterval(60 + 3_600 + 5))
+        #expect(shifted.studiedSeconds == 65)
+        #expect(!shifted.isComplete)
+        #expect(shifted.clockChangeCount == 1)
+        #expect(s.shiftingClock(by: 0) == s)
+    }
+
+    @Test("sessions saved before clock changes were counted still load")
+    func oldSaveLoads() throws {
+        let data = try JSONEncoder().encode(fresh())
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "clockChanges")
+        let old = try JSONDecoder().decode(Session.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.clockChangeCount == 0)
+    }
+}
+
+@Suite("Siren volume")
+struct SirenVolumeTests {
+    @Test("the siren holds the volume at exactly half, up or down")
+    func half() {
+        #expect(VolumeRule.corrected(1.0, siren: true) == 0.5)
+        #expect(VolumeRule.corrected(0.1, siren: true) == 0.5)
+        #expect(VolumeRule.corrected(0.5, siren: true) == nil)
+    }
+
+    @Test("without the siren only the floor applies, and the volume goes back to where it was")
+    func afterSiren() {
+        #expect(VolumeRule.corrected(1.0) == nil)
+        #expect(VolumeRule.corrected(0.0) == VolumeRule.floor)
+        #expect(VolumeRule.afterSiren(previous: 0.8) == 0.8)
+        #expect(VolumeRule.afterSiren(previous: 0.0) == VolumeRule.floor)
+    }
+}
+
+@Suite("Walking check")
+struct WalkingCheckTests {
+    @Test("shaking at a desk: iOS says still, so steps don't count")
+    func shaking() {
+        let check = WalkingCheck().reporting(moving: false, sure: true, at: t0)
+        #expect(!check.allowsSteps(at: t0.addingTimeInterval(30)))
+    }
+
+    @Test("a long walk keeps counting with only one report at its start")
+    func longWalk() {
+        let check = WalkingCheck().reporting(moving: true, sure: true, at: t0)
+        #expect(check.allowsSteps(at: t0.addingTimeInterval(300)))
+    }
+
+    @Test("steps reported just after stopping still count, later ones don't")
+    func carry() {
+        let check = WalkingCheck().reporting(moving: true, sure: true, at: t0)
+            .reporting(moving: false, sure: true, at: t0.addingTimeInterval(60))
+        #expect(check.allowsSteps(at: t0.addingTimeInterval(65)))
+        #expect(!check.allowsSteps(at: t0.addingTimeInterval(80)))
+    }
+
+    @Test("a 'walking' iOS isn't sure of changes nothing")
+    func unsure() {
+        let check = WalkingCheck().reporting(moving: false, sure: true, at: t0)
+            .reporting(moving: true, sure: false, at: t0.addingTimeInterval(5))
+        #expect(!check.allowsSteps(at: t0.addingTimeInterval(10)))
+    }
+
+    @Test("an unsure 'still' in the middle of a walk doesn't stop it")
+    func unsureStill() {
+        let check = WalkingCheck().reporting(moving: true, sure: true, at: t0)
+            .reporting(moving: false, sure: false, at: t0.addingTimeInterval(30))
+        #expect(check.allowsSteps(at: t0.addingTimeInterval(120)))
+    }
+
+    @Test("no activity data: the step counter decides alone, as before")
+    func unavailable() {
+        #expect(WalkingCheck(isAvailable: false).allowsSteps(at: t0))
+        #expect(WalkingCheck().allowsSteps(at: t0))
     }
 }

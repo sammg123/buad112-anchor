@@ -102,6 +102,8 @@ final class AppModel {
     /// The latest zone-watch update; each waits for the one before.
     private var watchUpdate: Task<Void, Never>?
     private var lastSaved = Date.distantPast
+    /// The wall clock and the phone's running time at the last tick, to spot the date and time being changed.
+    private var clockMark: ClockMark?
     private var ticker: Timer?
     private var observers: [NSObjectProtocol] = []
     #if DEBUG
@@ -243,8 +245,14 @@ final class AppModel {
         guard let session, session.isDroppedAnchor, let here = tracker.freshEstimate(at: now) else { return nil }
         let radius = session.area.enclosingCircle.radius
         // With the walking key, 25 m means 25 m; on GPS alone the whole fuzz circle has to clear the line.
-        let unlocksAt = tracker.usesWalkKey ? radius : radius + tracker.margin(for: here)
+        let unlocksAt = tracker.usesWalkKey ? radius : radius + AnchorRules.wholeMargin(tracker.margin(for: here))
         return (Geo.distanceMeters(session.area.center, here.point), unlocksAt)
+    }
+
+    /// A dropped anchor with walking data, where you haven't walked far enough away yet: GPS alone won't free you.
+    var anchorNeedsWalk: Bool {
+        guard let session, session.isDroppedAnchor, tracker.usesWalkKey else { return false }
+        return !tracker.hasWalkedOut(of: session.area, at: now)
     }
 
     /// Meters to the nearest way out of a building (its edge), while you're inside one; nil otherwise.
@@ -458,6 +466,7 @@ final class AppModel {
 
     /// Stop is only allowed out of the zone (or once the timer is done, which ends the session itself).
     func stop() {
+        absorbClockChange()
         guard let current = session?.advanced(to: Date()), current.away else { return }
         end(current)
     }
@@ -482,6 +491,7 @@ final class AppModel {
 
     func setAppActive(_ active: Bool) {
         isAppActive = active
+        absorbClockChange()
         if active { lockTracker = lockTracker.opened() }
         if active, let current = session, current.onPhone, current.stintSeconds <= Self.quickReturnSeconds {
             apply(current.lockedPhone(at: Date(), unseenSeconds: Self.quickReturnSeconds))
@@ -551,6 +561,7 @@ final class AppModel {
     private func received(_ newFix: CLLocation) {
         fix = newFix
         now = Date()
+        absorbClockChange()
         if isDroppingAnchor, session == nil, tracker.isLockedOn(at: now) { return beginAnchor(at: newFix) }
         let verdict = tracker.received(newFix.reading, at: now)
         #if DEBUG
@@ -583,6 +594,7 @@ final class AppModel {
         tracker.moveExtraZone(to: settled.area)
         session = settled
         store.saveRunning(settled)
+        store.saveClockMark(ClockMark.now())
     }
 
     private func sighted(_ area: AreaKey, proximity: BeaconProximity, accuracy: Double) {
@@ -659,6 +671,10 @@ final class AppModel {
             },
             center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.deviceLocked() }
+            },
+            // The date and time were just changed in Settings: take it in now, before anything else moves the clocks.
+            center.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reconcile() }
             }
         ]
     }
@@ -667,8 +683,9 @@ final class AppModel {
     /// already caught the lock, there is nothing left to take back.
     private func deviceLocked() {
         let alreadySeen = !isDeviceUnlocked
+        absorbClockChange()
         lockTracker = lockTracker.protectedData(available: false, at: Date())
-        outsideAnchorSince = nil
+        endUnlockStretch(at: Date())
         guard let current = session, current.onPhone else { return reconcile() }
         apply(current.lockedPhone(at: Date(), unseenSeconds: alreadySeen ? 0 : Ladder.lockLagSeconds))
     }
@@ -696,7 +713,8 @@ final class AppModel {
 
     /// The phone is locked as of now: nothing from here on is phone time.
     private func lockedNow() {
-        outsideAnchorSince = nil
+        absorbClockChange()
+        endUnlockStretch(at: Date())
         guard let current = session, current.onPhone else { return reconcile() }
         apply(current.lockedPhone(at: Date(), unseenSeconds: 0))
     }
@@ -713,6 +731,7 @@ final class AppModel {
         let config = SessionConfig(studyMinutes: minutes, library: library, grace: graceSeconds,
                                    radiusMeters: radius, zoneID: zone.isDroppedAnchor ? nil : zone.id, areaID: areaID)
         let started = Session.start(config: config, zone: zone, anchorAccuracy: anchorAccuracy, at: Date())
+        clockMark = ClockMark.now()
         if !zone.isDroppedAnchor { store.saveArrival(atZone: zone.id, at: Date()) }
         tracker.setExtraZone(zone)
         tracker.resetWalk()
@@ -736,7 +755,17 @@ final class AppModel {
             return
         }
         // Whatever happened while Anchor was not running, it was not seen as phone time.
-        let resumed = saved.settingPhone(false, at: saved.lastTick)
+        var resumed = saved.settingPhone(false, at: saved.lastTick)
+        // The date and time changed while Anchor wasn't running: count only the time that really passed.
+        let mark = ClockMark.now()
+        if let last = store.loadClockMark() {
+            let skew = ClockGuard.skew(from: last, to: mark)
+            if skew != 0 {
+                Self.log.info("clock moved \(Int(skew))s while closed")
+                resumed = resumed.shiftingClock(by: skew)
+            }
+        }
+        clockMark = mark
         // A ladder scheduled before Anchor was ended would keep buzzing for nobody.
         buzzer.cancelLadder()
         liveActivity.adoptExisting()
@@ -762,6 +791,7 @@ final class AppModel {
     /// Bring the session up to date with where you are and what the phone is doing.
     private func reconcile() {
         now = Date()
+        absorbClockChange()
         guard var next = session else { return }
         if isPaused {
             next = next.settingAway(true, at: now)
@@ -771,11 +801,47 @@ final class AppModel {
         syncLockState()
         escalator.keepPlaying()
         let outside = !isAppActive && isDeviceUnlocked
-        outsideAnchorSince = outside ? (outsideAnchorSince ?? now) : nil
+        if outside {
+            outsideAnchorSince = outsideAnchorSince ?? now
+        } else if let since = outsideAnchorSince {
+            // The unlock stretch just ended: what it used comes off the session's grace.
+            next = next.spendingGrace(now.timeIntervalSince(since))
+            outsideAnchorSince = nil
+        }
         let onPhone = PickupRule.isOnPhone(outsideAnchorSince: outsideAnchorSince, now: now,
-                                           grace: Escalation.graceSeconds(configured: next.config.graceSeconds))
+                                           grace: Escalation.graceSeconds(configured: next.graceLeft))
         next = next.settingPhone(onPhone, at: now).advanced(to: now)
         apply(next)
+    }
+
+    /// An unlock stretch (unlocked, outside Anchor) is over: spend what it used of the session's grace, then clear it.
+    /// The spent grace is saved right away.
+    private func endUnlockStretch(at date: Date) {
+        guard let since = outsideAnchorSince else { return }
+        outsideAnchorSince = nil
+        guard let current = session else { return }
+        let spent = current.spendingGrace(date.timeIntervalSince(since))
+        guard spent != current else { return }
+        session = spent
+        // Saved right away, so grace spent on a short unlock can't come back if iOS closes Anchor while locked.
+        store.saveRunning(spent)
+        store.saveClockMark(ClockMark.now())
+    }
+
+    /// The phone's date and time were changed since the last tick: move the session's times with it, so setting the
+    /// clock ahead can't finish a session and setting it back can't stretch one. The summary counts each change.
+    /// Called before anything moves the session's clocks; calling it twice in a row does nothing the second time.
+    private func absorbClockChange() {
+        guard let current = session else { return }
+        let mark = ClockMark.now()
+        defer { clockMark = mark }
+        guard let last = clockMark else { return }
+        let skew = ClockGuard.skew(from: last, to: mark)
+        guard skew != 0 else { return }
+        Self.log.info("clock moved \(Int(skew))s")
+        session = current.shiftingClock(by: skew)
+        outsideAnchorSince = outsideAnchorSince?.addingTimeInterval(skew)
+        lastSaved = .distantPast
     }
 
     /// Store the new session and do whatever its change calls for.
@@ -786,9 +852,10 @@ final class AppModel {
         if before?.onPhone != next.onPhone || before?.away != next.away {
             Self.log.info("on phone \(next.onPhone), away \(next.away), phone \(Int(next.phoneSeconds))s, active \(self.isAppActive), unlocked \(self.isDeviceUnlocked)")
         }
-        if before?.onPhone != next.onPhone || before?.away != next.away
+        if before?.onPhone != next.onPhone || before?.away != next.away || before?.graceUsed != next.graceUsed
             || now.timeIntervalSince(lastSaved) >= Self.saveEverySeconds {
             store.saveRunning(next)
+            store.saveClockMark(ClockMark.now())
             lastSaved = now
         }
         applyBuzzes(before: before, next: next)
@@ -803,10 +870,10 @@ final class AppModel {
         }
     }
 
-    /// While unlocked and out of Anchor but still inside the grace period: when it runs out.
+    /// While unlocked and out of Anchor but still inside the grace left: when it runs out.
     private func graceEndsAt(for session: Session) -> Date? {
         guard let since = outsideAnchorSince, !session.onPhone, !session.away else { return nil }
-        let grace = Escalation.graceSeconds(configured: session.config.graceSeconds)
+        let grace = Escalation.graceSeconds(configured: session.graceLeft)
         return grace > 0 ? since.addingTimeInterval(grace) : nil
     }
 
@@ -815,6 +882,13 @@ final class AppModel {
         if next.isOnPhoneCounting, !wasCounting {
             // Grace is over: the effects start now, from wherever the ladder was.
             buzzer.pickupBuzz(phoneSeconds: next.phoneSeconds, silent: next.config.isLibrary)
+            escalator.vibrate()
+        }
+        // Anchor buzzes the phone itself at every step too, so notifications turned off or held back by a Focus
+        // can't make a pickup quiet. From 0:40 the nonstop vibration takes over.
+        if next.isOnPhoneCounting, wasCounting, let before,
+           Ladder.buzzCount(phoneSeconds: next.phoneSeconds) > Ladder.buzzCount(phoneSeconds: before.phoneSeconds),
+           !Escalation.isContinuousVibration(phoneSeconds: next.phoneSeconds) {
             escalator.vibrate()
         }
         if next.isOnPhoneCounting {
@@ -833,11 +907,12 @@ final class AppModel {
         let armed = next.isOnPhoneCounting && Escalation.isArmed(stintSeconds: next.stintSeconds)
         guard armed else {
             escalator.stopEscalation()
+            volumeGuard.setSiren(false)
             return
         }
         let wasArmed = before.map { $0.isOnPhoneCounting && Escalation.isArmed(stintSeconds: $0.stintSeconds) } ?? false
         let previous = wasArmed ? before?.phoneSeconds ?? next.phoneSeconds : next.phoneSeconds
-        // Library mode too: nonstop vibration from 0:30 of phone time until the pickup ends.
+        // Library mode too: nonstop vibration from 0:40 of phone time until the pickup ends.
         if Escalation.isContinuousVibration(phoneSeconds: next.phoneSeconds) {
             escalator.startBuzzing()
         } else {
@@ -847,7 +922,9 @@ final class AppModel {
         if let mark = Escalation.voiceMark(from: previous, to: next.phoneSeconds) {
             escalator.speak(Escalation.spokenLine(seconds: mark))
         }
-        escalator.setAlarm(Escalation.isAlarm(phoneSeconds: next.phoneSeconds))
+        let siren = Escalation.isAlarm(phoneSeconds: next.phoneSeconds)
+        escalator.setAlarm(siren)
+        volumeGuard.setSiren(siren)
     }
 
     private func announceAway(_ away: Bool, spot: Bool) {
@@ -882,6 +959,8 @@ final class AppModel {
         updateMotion()
         finished = last
         store.saveRunning(nil)
+        store.saveClockMark(nil)
+        clockMark = nil
         store.saveFinished(last)
     }
 

@@ -207,6 +207,12 @@ struct StartView: View {
                 MapCircle(center: here, radius: AnchorRules.clampedRadius(model.radiusMeters))
                     .foregroundStyle(Palette.blue.opacity(0.12))
                     .stroke(Palette.blue.opacity(0.6), lineWidth: 2)
+                // The error edge: the radius plus GPS error here (dashed).
+                if let margin = model.gpsMargin {
+                    MapCircle(center: here, radius: AnchorRules.errorEdgeMeters(radius: model.radiusMeters, margin: margin))
+                        .foregroundStyle(.clear)
+                        .stroke(Palette.blue.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                }
             Annotation("", coordinate: here, anchor: .bottom) {
                 Text("\(Int(AnchorRules.clampedRadius(model.radiusMeters))) m")
                     .font(.caption2.weight(.bold).monospacedDigit())
@@ -584,8 +590,18 @@ private struct RadiusSlider: View {
                    step: AnchorRules.radiusStepMeters)
                 .tint(Palette.blue)
                 .accessibilityLabel("Lock radius")
-                .accessibilityValue("\(Int(radius)) meters")
-            Text(margin.map { "Your anchor drops where you stand. Walk past the edge to unlock Stop (GPS ±\(Int($0.rounded(.up))) m here)." }
+                .accessibilityValue("\(Int(AnchorRules.clampedRadius(radius))) meters")
+            if let margin {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Error edge (dashed)").font(.footnote.weight(.semibold))
+                    Spacer()
+                    Text("\(Int(AnchorRules.errorEdgeMeters(radius: radius, margin: margin))) m")
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                }
+                .foregroundStyle(Palette.secondary)
+                .accessibilityElement(children: .combine)
+            }
+            Text(margin.map { "Your anchor drops where you stand. To leave, walk past the solid line. Anchor checks that GPS and your walking both agree for 5 s before it lets you go. GPS is off by up to \(Int(AnchorRules.wholeMargin($0))) m here. Without Motion & Fitness, GPS alone has to put you past the dashed line." }
                  ?? "Your anchor drops where you stand. Walk past the edge to unlock Stop.")
                 .font(.footnote)
                 .foregroundStyle(Palette.secondary)
@@ -655,15 +671,15 @@ private struct LibraryToggle: View {
     }
 }
 
-/// How long you can be unlocked and out of Anchor before it counts, so glancing at the Lock Screen is free.
+/// How long in total you can be unlocked and out of Anchor during a session before it counts, so glancing at the Lock Screen is free.
 private struct GraceStepper: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Grace period").font(.subheadline.weight(.semibold))
-                Text("Free time after unlocking").font(.footnote).foregroundStyle(Palette.secondary)
+                Text("Grace for the session").font(.subheadline.weight(.semibold))
+                Text("Total free time, used up across unlocks").font(.footnote).foregroundStyle(Palette.secondary)
             }
             Spacer(minLength: 8)
             step("minus", by: -PickupRule.graceStepSeconds, label: "Shorter grace period")
@@ -671,7 +687,7 @@ private struct GraceStepper: View {
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Palette.blue)
                 .frame(minWidth: 40)
-                .accessibilityLabel("Grace period \(Int(model.graceSeconds)) seconds")
+                .accessibilityLabel("Grace for the session \(Int(model.graceSeconds)) seconds in total")
             step("plus", by: PickupRule.graceStepSeconds, label: "Longer grace period")
         }
         .sensoryFeedback(.selection, trigger: model.graceSeconds)

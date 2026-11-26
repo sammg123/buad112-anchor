@@ -19,8 +19,10 @@ final class ZoneTracker {
     private(set) var walk = WalkEvidence()
     /// Set once you've walked far enough out; holds (past the 3-minute walk window) until GPS has you inside.
     private var walkedOutLatch = false
-    /// When GPS first had you past your anchor's line by the full margin, this time out.
-    private var strictlyOutsideSince: Date?
+    /// When both exit keys first said "out" on a GPS reading, this time out, and the latest reading where they still
+    /// did. The 5 s exit buffer is timed between the two, so it rests on real readings 5 s apart.
+    private var exitSince: Date?
+    private var exitLatest: Date?
 
     /// Whether the motion chip is feeding `walk`. Without it, your anchor falls back to GPS alone with the
     /// stricter whole-circle rule.
@@ -56,6 +58,10 @@ final class ZoneTracker {
         // Only places outside the zones file start fresh; a real zone keeps what's known about its building.
         let stale = Set([extraZone?.id, next?.id].compactMap { $0 })
         buildings = buildings.filter { !stale.contains($0.key) }
+        if next?.id != extraZone?.id {
+            exitSince = nil
+            exitLatest = nil
+        }
         extraZone = next
     }
 
@@ -93,8 +99,14 @@ final class ZoneTracker {
             return (zone.id, (buildings[zone.id] ?? .unknown).updated(with: fit, at: now))
         })
         if let zone = extraZone, zone.isDroppedAnchor {
-            let strictlyOut = ZoneGeometry.fit(center: estimate.point, radius: margin, in: zone.polygon) == .fullyOutside
-            strictlyOutsideSince = strictlyOut ? (strictlyOutsideSince ?? now) : nil
+            // Both keys out on this reading: GPS past the line (half the fuzz circle out with walking data, the
+            // whole error margin without) and, with walking data, walked out.
+            let gpsOut = fit(estimate, margin: margin, in: zone) == .fullyOutside
+            let bothOut = gpsOut && (!usesWalkKey || hasWalkedOut(of: zone, at: now))
+            // A gap longer than the stale limit starts the run over, as BuildingPresence does.
+            let gapOK = exitLatest.map { now.timeIntervalSince($0) <= BuildingPresence.staleSeconds } ?? false
+            exitSince = bothOut ? ((gapOK ? exitSince : nil) ?? now) : nil
+            exitLatest = bothOut ? now : nil
             // Back inside: the walking key has to be earned again next time.
             if buildings[zone.id]?.state == .inside { walkedOutLatch = false }
         }
@@ -104,6 +116,8 @@ final class ZoneTracker {
     /// A faked reading during a session: you're treated as still in that zone.
     func spoofed(in zoneID: String, at now: Date) {
         buildings = buildings.merging([zoneID: (buildings[zoneID] ?? .unknown).spoofed(at: now)]) { $1 }
+        exitSince = nil
+        exitLatest = nil
     }
 
     func sighted(_ key: AreaKey, proximity: BeaconProximity, accuracy: Double, at now: Date) {
@@ -123,7 +137,7 @@ final class ZoneTracker {
         if zone.isDroppedAnchor {
             return AnchorExit.lock(building: building(zone.id, at: now),
                                    walkedOut: usesWalkKey ? hasWalkedOut(of: zone, at: now) : nil,
-                                   strictlyOutsideFor: strictlyOutsideSince.map { now.timeIntervalSince($0) })
+                                   confirmedFor: exitConfirmedFor(at: now))
         }
         return ZoneRules.lock(zone: zone, building: building(zone.id, at: now), areaID: areas.current(in: zone.id, at: now),
                        rangingLive: areas.isRangingLive(at: now))
@@ -182,7 +196,16 @@ final class ZoneTracker {
     func resetWalk() {
         walk = WalkEvidence()
         walkedOutLatch = false
-        strictlyOutsideSince = nil
+        exitSince = nil
+        exitLatest = nil
+    }
+
+    /// How long both keys have said "out", measured between real GPS readings. Nil once the latest such reading
+    /// is older than the stale limit (30 s), like BuildingPresence.
+    private func exitConfirmedFor(at now: Date) -> TimeInterval? {
+        guard let since = exitSince, let latest = exitLatest,
+              now.timeIntervalSince(latest) <= BuildingPresence.staleSeconds else { return nil }
+        return latest.timeIntervalSince(since)
     }
 
     /// Whether you've walked far enough out of your anchor's circle for the walking key.

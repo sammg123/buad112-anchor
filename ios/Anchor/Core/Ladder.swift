@@ -1,8 +1,8 @@
 import Foundation
 
-/// The buzz schedule on the phone clock: every 15 s for the first minute, then every 5 s.
+/// The buzz schedule on the phone clock: every 20 s for the first minute, then every 5 s.
 enum Ladder {
-    static let slowStepSeconds = 15.0
+    static let slowStepSeconds = 20.0
     static let fastStepSeconds = 5.0
     static let fastAfterSeconds = 60.0
     /// iOS keeps at most 64 pending local notifications per app; a few are left for the done and away notices.
@@ -45,8 +45,8 @@ enum Ladder {
         "The study timer is frozen while you scroll.",
         "This keeps going until you put it down.",
         "Want it to stop? Lock the phone or walk away.",
-        "Your notes miss you.",
-        "It only gets faster from here."
+        "Your study time only counts while the phone is down.",
+        "After one minute, these come every 5 seconds."
     ]
 
     /// The buzzes to schedule from where the phone clock is now. Buzz times sooner than the lock lag into this
@@ -64,26 +64,26 @@ enum Ladder {
     }
 }
 
-/// What happens beyond the buzzes: a voice every 30 s, then an alarm from 2:00.
+/// What happens beyond the buzzes: a voice every 20 s from 0:40, then an alarm from 1:00.
 enum Escalation {
-    static let voiceEverySeconds = 30.0
+    static let voiceEverySeconds = 20.0
     /// The siren starts at 1:00 of phone time (Sam, 11-20).
     static let alarmAfterSeconds = 60.0
-    /// Nonstop vibration starts at 0:30 of phone time (Sam, 11-20).
-    static let vibrateAfterSeconds = 30.0
+    /// Nonstop vibration starts at 0:40 of phone time (Jack, 11-26: steps 20 s apart).
+    static let vibrateAfterSeconds = 40.0
 
     static func isContinuousVibration(phoneSeconds: Double) -> Bool {
         phoneSeconds >= vibrateAfterSeconds
     }
 
-    /// Every unlock gets the full grace period, however much phone time you've used (Sam, 11-20: "there's always
-    /// grace, doesn't matter the time"). Once it runs out the ladder picks up where your phone time left off, so
-    /// past 1:00 the siren and nonstop vibration start the moment grace ends.
+    /// The grace is one budget for the whole session, spent across unlocks (it replaced Sam's 11-20 "there's always
+    /// grace" rule, where every unlock got the full amount). Once it is used up an unlock counts at once, and the
+    /// ladder picks up where your phone time left off, so past 1:00 the siren and nonstop vibration start right away.
     static func graceSeconds(configured: Double) -> Double {
         max(0, configured)
     }
 
-    /// One row of the annoyance list in Settings. `startsAt` is phone time after the grace period.
+    /// One row of the annoyance list in Settings. `startsAt` is phone time after the grace is used up.
     struct Annoyance: Equatable, Sendable, Identifiable {
         let startsAt: Double
         let title: String
@@ -97,33 +97,33 @@ enum Escalation {
     static func annoyances(graceSeconds: Double, library: Bool) -> [Annoyance] {
         let all = [
             Annoyance(startsAt: 0, title: "Island turns red",
-                      detail: "After your \(Int(graceSeconds)) s grace, the study clock stops and you get one buzz.",
+                      detail: "Once your \(Int(graceSeconds)) s of grace for the session is used up, the study clock stops and you get one buzz.",
                       symbol: "circle.fill", isSound: false),
-            Annoyance(startsAt: Ladder.slowStepSeconds, title: "Notification every 15 s",
+            Annoyance(startsAt: Ladder.slowStepSeconds, title: "Notification every 20 s",
                       detail: "Your phone time in a banner, with a vibration.", symbol: "bell.badge.fill", isSound: false),
             Annoyance(startsAt: vibrateAfterSeconds, title: "Nonstop vibration",
                       detail: "The phone vibrates without a break until you lock it.", symbol: "iphone.radiowaves.left.and.right",
                       isSound: false),
-            Annoyance(startsAt: voiceEverySeconds, title: "A voice reads your phone time",
+            Annoyance(startsAt: vibrateAfterSeconds, title: "A voice reads your phone time",
                       detail: "Out loud, over whatever is playing, even on silent.", symbol: "speaker.wave.3.fill", isSound: true),
             Annoyance(startsAt: alarmAfterSeconds, title: "Siren",
-                      detail: "Loops until you lock the phone or open Anchor. From here on, the siren and vibration start the moment a grace period ends.",
+                      detail: "Loops until you lock the phone or open Anchor. From here on, the siren and vibration start the moment your grace runs out.",
                       symbol: "light.beacon.max.fill", isSound: true),
             Annoyance(startsAt: Ladder.fastAfterSeconds, title: "Notification every 5 s",
-                      detail: "Three times as often.", symbol: "bell.and.waves.left.and.right.fill", isSound: false)
+                      detail: "Every 5 s instead of every 20 s.", symbol: "bell.and.waves.left.and.right.fill", isSound: false)
         ]
         return all.filter { !(library && $0.isSound) }.sorted { $0.startsAt < $1.startsAt }
     }
 
-    /// The 30 s mark the phone clock crossed between two readings, if any, before the alarm takes over.
+    /// The voice mark (every 20 s, from 0:40) the phone clock crossed between two readings, if any, before the alarm takes over.
     static func voiceMark(from previous: Double, to current: Double) -> Double? {
         guard current > previous else { return nil }
         let mark = (current / voiceEverySeconds).rounded(.down) * voiceEverySeconds
-        guard mark > 0, mark > previous, mark < alarmAfterSeconds else { return nil }
+        guard mark >= vibrateAfterSeconds, mark > previous, mark < alarmAfterSeconds else { return nil }
         return mark
     }
 
-    /// Sound starts the moment a pickup counts (after the grace period), the same rule the buzzes follow.
+    /// Sound starts the moment a pickup counts (once the grace is used up), the same rule the buzzes follow.
     static func isArmed(stintSeconds: Double) -> Bool {
         stintSeconds >= Ladder.minFirstDelaySeconds
     }
@@ -146,9 +146,18 @@ enum Escalation {
 /// The volume floor during a session (outside library mode): 3 of the 16 volume notches.
 enum VolumeRule {
     static let floor: Float = 3.0 / 16
+    /// While the siren plays the volume sits at exactly half: loud enough to be annoying, not loud enough to hurt
+    /// anyone's ears (Jack, 11-26). Turning it up or down puts it straight back.
+    static let sirenLevel: Float = 0.5
 
     /// The volume to force back to, or nil when the current one is fine.
-    static func corrected(_ volume: Float) -> Float? {
-        volume < floor - 0.001 ? floor : nil
+    static func corrected(_ volume: Float, siren: Bool = false) -> Float? {
+        if siren { return abs(volume - sirenLevel) > 0.01 ? sirenLevel : nil }
+        return volume < floor - 0.001 ? floor : nil
+    }
+
+    /// The volume to go back to once the siren stops: where it was before, never under the floor.
+    static func afterSiren(previous: Float) -> Float {
+        max(previous, floor)
     }
 }

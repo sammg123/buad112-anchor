@@ -2,7 +2,9 @@ import CoreMotion
 import os
 
 /// The walking key: the step counter's distance laid along the way the phone turned (gyroscope yaw), as
-/// `WalkSegment`s. It never unlocks anything by itself: GPS has to agree (see `AnchorExit`).
+/// `WalkSegment`s. It never unlocks anything by itself: GPS has to agree (see `AnchorExit`). Steps only count while
+/// iOS's own activity detection says you're walking or running (see `WalkingCheck`), so shaking the phone at a desk
+/// adds nothing.
 @MainActor
 final class MotionTracker {
     private nonisolated static let log = Logger(subsystem: "com.sammg123.anchor", category: "motion")
@@ -13,6 +15,8 @@ final class MotionTracker {
     private(set) var isRunning = false
 
     private let pedometer = CMPedometer()
+    private let activity = CMMotionActivityManager()
+    private var walking = WalkingCheck()
     private let motion = CMMotionManager()
     private var lastDistance = 0.0
     private var headings: [Double] = []
@@ -58,6 +62,19 @@ final class MotionTracker {
             guard let degrees = data?.heading, degrees >= 0 else { return }
             MainActor.assumeIsolated { self?.turned(to: degrees * .pi / 180) }
         }
+        walking = WalkingCheck()
+        if CMMotionActivityManager.isActivityAvailable() {
+            activity.startActivityUpdates(to: .main) { @Sendable [weak self] update in
+                guard let update else { return }
+                let moving = update.walking || update.running
+                let sure = update.confidence != .low
+                // When it arrived, not when iOS thinks the activity began, so the carry-over isn't used up on arrival.
+                let at = Date()
+                MainActor.assumeIsolated { self?.walking = self?.walking.reporting(moving: moving, sure: sure, at: at) ?? WalkingCheck() }
+            }
+        } else {
+            walking = WalkingCheck(isAvailable: false)
+        }
         pedometer.startUpdates(from: Date()) { @Sendable [weak self] data, error in
             if let error { Self.log.error("pedometer: \(error.localizedDescription, privacy: .public)") }
             guard let meters = data?.distance?.doubleValue else { return }
@@ -69,6 +86,7 @@ final class MotionTracker {
         guard isRunning else { return }
         isRunning = false
         pedometer.stopUpdates()
+        activity.stopActivityUpdates()
         motion.stopDeviceMotionUpdates()
     }
 
@@ -82,7 +100,7 @@ final class MotionTracker {
         let meters = Self.plausibleMeters(totalMeters - lastDistance, overSeconds: now.timeIntervalSince(lastReport ?? now))
         lastDistance = totalMeters
         lastReport = now
-        guard meters > 0 else { return }
+        guard meters > 0, walking.allowsSteps(at: now) else { return }
         if !headings.isEmpty {
             lastHeading = atan2(headings.reduce(0) { $0 + sin($1) }, headings.reduce(0) { $0 + cos($1) })
         }

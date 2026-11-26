@@ -24,16 +24,27 @@ enum AnchorRules {
     static let minRadiusMeters = 25.0
     static let maxRadiusMeters = 200.0
     static let defaultRadiusMeters = 25.0
-    static let radiusStepMeters = 5.0
+    static let radiusStepMeters = 1.0
     /// An anchor reading worse than this is not trusted (the circle grows by the reading's full accuracy).
     static let maxAnchorAccuracyMeters = 65.0
     /// An anchor reading older than this is not trusted (walking, an older one could be well off).
     static let maxAnchorAgeSeconds = 10.0
 
-    /// The radius the student picked, kept to 25-200 m in 5 m steps.
+    /// The radius the student picked, kept to 25-200 m in whole meters.
     static func clampedRadius(_ meters: Double) -> Double {
         let stepped = (meters / radiusStepMeters).rounded() * radiusStepMeters
         return min(max(stepped, minRadiusMeters), maxRadiusMeters)
+    }
+
+    /// GPS error right now, rounded up to a whole meter (never shown smaller than it is).
+    static func wholeMargin(_ margin: Double) -> Double {
+        max(0, margin).rounded(.up)
+    }
+
+    /// The error edge: the radius plus the GPS error here, in whole meters. Without walking, GPS has to put you
+    /// past this line before you count as gone.
+    static func errorEdgeMeters(radius: Double, margin: Double) -> Double {
+        clampedRadius(radius) + wholeMargin(margin)
     }
 
     /// For its first minute the anchor moves onto a sharper reading, as long as you're still near it (sitting
