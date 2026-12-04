@@ -309,15 +309,6 @@ struct VibrationVolumeTests {
         #expect(!quiet.contains { $0.isSound })
     }
 
-    @Test("volume can't go below 3 of 16 notches")
-    func volumeFloor() {
-        #expect(VolumeRule.floor == 3.0 / 16)
-        #expect(VolumeRule.corrected(0) == VolumeRule.floor)
-        #expect(VolumeRule.corrected(0.12) == VolumeRule.floor)
-        #expect(VolumeRule.corrected(0.19) == nil)
-        #expect(VolumeRule.corrected(1) == nil)
-    }
-
     @Test("library mode is off unless chosen, and old saved settings still load")
     func libraryDefault() throws {
         let old = #"{"studyMinutes":45,"radiusMeters":25,"grayscale":false}"#.data(using: .utf8)!

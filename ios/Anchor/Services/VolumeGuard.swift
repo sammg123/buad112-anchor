@@ -3,13 +3,20 @@ import MediaPlayer
 import SwiftUI
 import UIKit
 
-/// Keeps the volume from going below 3 of 16 notches during a session (outside library mode). iOS has no API to
+/// Keeps the volume from going below the floor picked in Settings during a session (outside library mode). iOS has no API to
 /// set the volume; the slider inside a system volume view does it, so one sits invisibly in Anchor's window.
 @MainActor
 final class VolumeGuard {
     private var observation: NSKeyValueObservation?
     private(set) var isEnforcing = false
     weak var slider: UISlider?
+    /// Changing it mid-session takes hold at once.
+    var floor = VolumeFloor.standard {
+        didSet {
+            guard floor != oldValue, isEnforcing else { return }
+            check(AVAudioSession.sharedInstance().outputVolume)
+        }
+    }
 
     func setEnforcing(_ on: Bool) {
         guard on != isEnforcing else { return }
@@ -26,7 +33,7 @@ final class VolumeGuard {
     }
 
     private func check(_ volume: Float) {
-        guard isEnforcing, let target = VolumeRule.corrected(volume), let slider else { return }
+        guard isEnforcing, let target = VolumeRule.corrected(volume, floor: floor), let slider else { return }
         // Setting it in the same turn as the button press is ignored; a moment later it sticks.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(50))

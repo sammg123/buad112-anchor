@@ -1,49 +1,68 @@
 import SwiftUI
 import UIKit
 
-/// First launch: location is required, notifications are recommended and can be skipped.
+/// First launch: location is required, notifications are recommended and can be skipped. The words scroll and the
+/// button stays put, so nothing is ever squeezed into "…" on a small phone or at a large text size.
 struct PermissionsView: View {
     @Environment(AppModel.self) private var model
     @State private var askedNotifications = false
     @State private var askedMotion = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 14) {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Palette.blue)
-                    .frame(width: 64, height: 64)
-                    .overlay(AnchorMark(size: 34))
-                    .shadow(color: Palette.blue.opacity(0.3), radius: 12, y: 8)
-                Text("Study where you sit.\nLeave to quit.")
-                    .font(.system(size: 34, weight: .bold))
-                    .tracking(-0.8)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Drop an anchor where you study, or walk into a library study area. Pick up your phone there and Anchor makes it miserable. Walk away and it lets you go.")
-                    .font(.body)
-                    .foregroundStyle(Palette.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                VStack(spacing: 12) {
+                    PermissionRow(symbol: "location.fill", tint: Palette.blue, title: "Location", tag: "REQUIRED",
+                                  detail: "To know when you leave your spot. Choose Always, with Precise on.",
+                                  done: model.hasLocation)
+                    PermissionRow(symbol: "figure.walk", tint: Palette.blue, title: "Motion & Fitness", tag: "RECOMMENDED",
+                                  detail: "Makes your 25 m exact, so GPS drift or shaking can't free you.",
+                                  done: model.motionAllowed)
+                    PermissionRow(symbol: "bell.fill", tint: Palette.red, title: "Notifications", tag: "RECOMMENDED",
+                                  detail: "The annoying part. Without them Anchor can't buzz you.",
+                                  done: model.notificationsAllowed)
+                }
             }
-            VStack(spacing: 12) {
-                PermissionRow(symbol: "location.fill", tint: Palette.blue, title: "Location", tag: "REQUIRED",
-                              detail: "To know when you leave your spot or a no-phone zone. Choose Always, and keep Precise Location on.",
-                              done: model.hasLocation)
-                PermissionRow(symbol: "figure.walk", tint: Palette.blue, title: "Motion & Fitness", tag: "RECOMMENDED",
-                              detail: "Makes your 25 m exact: Stop unlocks only once you've really walked out, so GPS drift can't free you and shaking can't either.",
-                              done: model.motionAllowed)
-                PermissionRow(symbol: "bell.fill", tint: Palette.red, title: "Notifications", tag: "RECOMMENDED",
-                              detail: "The annoying part. Without them Anchor can't buzz you while you scroll.",
-                              done: model.notificationsAllowed)
-            }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             buttons
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity)
+                .background(Palette.ground)
         }
         .foregroundStyle(Palette.ink)
-        .padding(.horizontal, 24)
-        .padding(.top, 48)
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.ground.ignoresSafeArea())
         .task { await model.refreshPermissions() }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Palette.blue)
+                .frame(width: 56, height: 56)
+                .overlay(AnchorMark(size: 30))
+                .shadow(color: Palette.blue.opacity(0.3), radius: 12, y: 8)
+            // Two lines, always whole: on a narrow phone the type shrinks a little rather than cutting off.
+            Text("Study where you sit.\nLeave to quit.")
+                .font(.system(size: 34, weight: .bold))
+                .tracking(-0.8)
+                .lineLimit(2)
+                .minimumScaleFactor(0.75)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Drop an anchor where you study, or walk into a library study area. Pick up your phone there and Anchor makes it miserable. Walk away and it lets you go.")
+                .font(.body)
+                .foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder
@@ -115,10 +134,14 @@ private struct PermissionRow: View {
                         .tracking(0.4)
                         .foregroundStyle(done ? Palette.away : tag == "REQUIRED" ? Palette.blue : Palette.secondary)
                 }
-                Text(detail).font(.subheadline).foregroundStyle(Palette.secondary)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(18)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .accessibilityElement(children: .combine)
     }

@@ -13,7 +13,7 @@ final class DrawAreaUITests: XCTestCase {
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 34.03000, longitude: -118.29000))
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "-resetAreas", "-freshStart"]
-        app.launch()
+        app.launchAllowingLocation()
 
         // Drag the sheet down: the slim bar shows instead.
         let handle = app.buttons["Hide options and show the map"]
@@ -78,7 +78,7 @@ extension DrawAreaUITests {
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 34.03000, longitude: -118.29000))
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "-resetAreas", "-freshStart"]
-        app.launch()
+        app.launchAllowingLocation()
 
         let handle = app.buttons["Hide options and show the map"]
         XCTAssertTrue(handle.waitForExistence(timeout: 15))

@@ -12,7 +12,7 @@ final class AnchorSessionUITests: XCTestCase {
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 34.03000, longitude: -118.29000))
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "-resetAreas", "-freshStart"]
-        app.launch()
+        app.launchAllowingLocation()
 
         let drop = app.buttons["Drop anchor here"]
         XCTAssertTrue(drop.waitForExistence(timeout: 15))

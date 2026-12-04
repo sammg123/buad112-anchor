@@ -663,7 +663,9 @@ private struct GraceStepper: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Grace period").font(.subheadline.weight(.semibold))
-                Text("Free time after unlocking").font(.footnote).foregroundStyle(Palette.secondary)
+                Text(model.grace.isCustom ? "This session only" : "Free time after unlocking")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.secondary)
             }
             Spacer(minLength: 8)
             step("minus", by: -PickupRule.graceStepSeconds, label: "Shorter grace period")

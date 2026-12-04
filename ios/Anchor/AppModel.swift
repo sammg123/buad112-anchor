@@ -66,7 +66,28 @@ final class AppModel {
     }()
     var minutes: Int { didSet { savePreferences() } }
     var library: Bool { didSet { savePreferences() } }
-    var graceSeconds: Double { didSet { savePreferences() } }
+    /// Settings' default grace and the start screen's pick for the next session.
+    private(set) var grace: GraceChoice
+    /// The start screen's grace period: begins at the default, and a change is for that session only.
+    var graceSeconds: Double {
+        get { grace.sessionSeconds }
+        set { grace = grace.choosing(newValue) }
+    }
+    /// Settings' grace period: what every start screen begins with.
+    var defaultGraceSeconds: Double {
+        get { grace.defaultSeconds }
+        set {
+            grace = grace.settingDefault(newValue)
+            savePreferences()
+        }
+    }
+    /// How quiet the phone may get during a session (outside library mode).
+    var volumeFloor: VolumeFloor {
+        didSet {
+            store.volumeFloor = volumeFloor
+            volumeGuard.floor = volumeFloor
+        }
+    }
     /// "Drop anchor here": Stop stays locked inside this circle around you.
     var radiusMeters: Double { didSet { savePreferences() } }
     /// Start a session by itself when you walk into a no-phone zone, instead of asking first.
@@ -123,7 +144,10 @@ final class AppModel {
         let saved = store.loadConfig()
         minutes = saved?.studyMinutes ?? SetupInput.defaultMinutes
         library = saved?.isLibrary ?? false
-        graceSeconds = saved?.graceSeconds ?? PickupRule.defaultGraceSeconds
+        grace = GraceChoice(defaultSeconds: saved?.graceSeconds ?? PickupRule.defaultGraceSeconds)
+        volumeFloor = store.volumeFloor
+        // `didSet` does not run inside init, so the guard is told here.
+        volumeGuard.floor = store.volumeFloor
         radiusMeters = AnchorRules.clampedRadius(saved?.radiusMeters ?? AnchorRules.defaultRadiusMeters)
         autoStart = store.autoStart
         hasOnboarded = store.hasOnboarded
@@ -468,9 +492,17 @@ final class AppModel {
         reconcile()
     }
 
-    /// Settings' test: a buzz in 5 s, so you can lock the phone or go home and feel it.
-    func testBuzz() {
-        buzzer.testBuzz(silent: library)
+    /// Settings' test: a buzz right now. With notifications never asked about it asks first; with them off it
+    /// says so, so the button never does nothing.
+    func testBuzz() async -> TestBuzz.Outcome {
+        if await buzzer.canAskForAuthorization() {
+            notificationsAllowed = await buzzer.requestAuthorization()
+        } else {
+            notificationsAllowed = await buzzer.isAuthorized()
+        }
+        let outcome = TestBuzz.outcome(notificationsAllowed: notificationsAllowed)
+        if outcome == .sent { buzzer.testBuzz(silent: library) }
+        return outcome
     }
 
     func startOver() {
@@ -485,6 +517,9 @@ final class AppModel {
         if active { lockTracker = lockTracker.opened() }
         if active, let current = session, current.onPhone, current.stintSeconds <= Self.quickReturnSeconds {
             apply(current.lockedPhone(at: Date(), unseenSeconds: Self.quickReturnSeconds))
+        }
+        if !active, session == nil {
+            grace = grace.leavingApp(isStarting: pendingZoneID != nil || isDroppingAnchor)
         }
         if active {
             // A session started from a notification while iOS still had Anchor in the background gets its card now.
@@ -883,11 +918,13 @@ final class AppModel {
         finished = last
         store.saveRunning(nil)
         store.saveFinished(last)
+        // The next start screen begins at the default grace again.
+        grace = grace.reset()
     }
 
     private func savePreferences() {
         store.saveConfig(SessionConfig(studyMinutes: minutes, library: library,
-                                       grace: graceSeconds, radiusMeters: radiusMeters))
+                                       grace: grace.defaultSeconds, radiusMeters: radiusMeters))
     }
 
     // MARK: - Location rules

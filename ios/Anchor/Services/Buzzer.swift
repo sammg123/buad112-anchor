@@ -89,14 +89,19 @@ final class Buzzer {
         add(UNNotificationRequest(identifier: "anchor-arrival-\(zone.id)", content: content, trigger: nil))
     }
 
+    /// Settings' test: one buzz the moment the button is pressed (Anchor shows its own banners while open).
     func testBuzz(silent: Bool) {
         let content = UNMutableNotificationContent()
-        content.title = "Test buzz"
-        content.body = silent ? "Library mode: you should feel this, not hear it." : "You should hear and feel this."
+        content.title = TestBuzz.title
+        content.body = TestBuzz.body(silent: silent)
         content.sound = Self.sound(silent: silent)
         content.interruptionLevel = .timeSensitive
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)
-        add(UNNotificationRequest(identifier: "anchor-test", content: content, trigger: trigger))
+        add(UNNotificationRequest(identifier: "anchor-test", content: content, trigger: nil))
+    }
+
+    /// Whether iOS has never asked about notifications yet (so asking now shows the prompt).
+    func canAskForAuthorization() async -> Bool {
+        await center.notificationSettings().authorizationStatus == .notDetermined
     }
 
     func cancelLadder(clearDelivered: Bool = true) {

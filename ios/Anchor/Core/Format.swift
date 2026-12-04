@@ -47,6 +47,12 @@ enum PickupRule {
     }
 
     static func steppedGrace(_ seconds: Double, by delta: Double) -> Double {
-        min(max(seconds + delta, 0), maxGraceSeconds)
+        clampedGrace(seconds + delta)
+    }
+
+    /// Inside 0 to 60 s; a value that isn't a number (a damaged save) becomes the default.
+    static func clampedGrace(_ seconds: Double) -> Double {
+        guard seconds.isFinite else { return defaultGraceSeconds }
+        return min(max(seconds, 0), maxGraceSeconds)
     }
 }

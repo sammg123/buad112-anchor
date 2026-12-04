@@ -143,12 +143,10 @@ enum Escalation {
     }
 }
 
-/// The volume floor during a session (outside library mode): 3 of the 16 volume notches.
+/// The volume floor during a session (outside library mode): the bars picked in Settings.
 enum VolumeRule {
-    static let floor: Float = 3.0 / 16
-
     /// The volume to force back to, or nil when the current one is fine.
-    static func corrected(_ volume: Float) -> Float? {
-        volume < floor - 0.001 ? floor : nil
+    static func corrected(_ volume: Float, floor: VolumeFloor) -> Float? {
+        volume < floor.fraction - 0.001 ? floor.fraction : nil
     }
 }

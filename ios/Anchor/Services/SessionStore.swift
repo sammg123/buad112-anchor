@@ -12,6 +12,7 @@ struct SessionStore {
     private static let autoStartKey = "anchor.autostart.v1"
     private static let userZonesKey = "anchor.userzones.v1"
     private static let seededKey = "anchor.seededareas.v1"
+    private static let volumeFloorKey = "anchor.volumefloor.v1"
 
     private let defaults: UserDefaults
 
@@ -28,6 +29,12 @@ struct SessionStore {
     var autoStart: Bool {
         get { defaults.bool(forKey: Self.autoStartKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.autoStartKey) }
+    }
+
+    /// How quiet the phone may get during a session.
+    var volumeFloor: VolumeFloor {
+        get { VolumeFloor(saved: defaults.string(forKey: Self.volumeFloorKey)) }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.volumeFloorKey) }
     }
 
     /// When each zone's arrival notice last went out (seconds since 1970), so the cooldown survives relaunches.
